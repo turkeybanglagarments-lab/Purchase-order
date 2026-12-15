@@ -1,0 +1,6 @@
+{
+  "name": "Purchase Order",
+  "description": "Futuristic 3D animated Purchase Order software with permanent company and supplier management, live date/time/location/weather, official pad output with logo watermark, and Bangla Hijri date.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
