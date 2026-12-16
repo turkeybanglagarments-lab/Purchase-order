@@ -566,6 +566,7 @@ fun MoneyReceiptPrintView(
                                 }.onSuccess { pdfFile ->
                                     isExporting = false
                                     MoneyReceiptRenderer.shareReceiptFile(context, pdfFile, "application/pdf")
+                                        .onFailure { onShowMessage("Share failed: ${it.localizedMessage}") }
                                 }.onFailure {
                                     isExporting = false
                                     onShowMessage("Share failed: ${it.localizedMessage}")
@@ -601,6 +602,7 @@ fun MoneyReceiptPrintView(
                                 }.onSuccess { pngFile ->
                                     isExporting = false
                                     MoneyReceiptRenderer.shareReceiptFile(context, pngFile, "image/png")
+                                        .onFailure { onShowMessage("Share PNG failed: ${it.localizedMessage}") }
                                 }.onFailure {
                                     isExporting = false
                                     onShowMessage("Share PNG failed: ${it.localizedMessage}")

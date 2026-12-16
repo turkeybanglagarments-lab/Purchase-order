@@ -1,5 +1,7 @@
 package com.example.util
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -242,7 +244,7 @@ object MoneyReceiptRenderer {
         printManager.print(jobName, adapter, attributes)
     }
 
-    fun shareReceiptFile(context: Context, file: File, mimeType: String) {
+    fun shareReceiptFile(context: Context, file: File, mimeType: String): Result<Unit> = runCatching {
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -252,9 +254,16 @@ object MoneyReceiptRenderer {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, "EURO BANGLA CONSUMER AND PACKAGING — Money Receipt")
+            clipData = ClipData.newRawUri("Money Receipt", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Euro Bangla Money Receipt"))
+        val chooser = Intent.createChooser(intent, "Share Euro Bangla Money Receipt").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
     }
 
     private fun loadHandwritingTypeface(context: Context): Typeface? = runCatching {
