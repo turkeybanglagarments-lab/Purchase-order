@@ -56,6 +56,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,6 +84,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +96,7 @@ import com.example.data.local.SupplierEntity
 import com.example.ui.components.Futuristic3dCard
 import com.example.ui.theme.LocalFuturisticPalette
 import com.example.ui.theme.OrbitronFontFamily
+import com.example.ui.theme.ReceiptHandwritingFontFamily
 import com.example.ui.viewmodel.DraftPurchaseOrderState
 import com.example.util.CalendarFormatter
 import com.example.util.MoneyReceiptData
@@ -902,7 +905,7 @@ fun MoneyReceiptPrintView(
                                 value = receiptData.receivedFrom,
                                 onValueChange = { receiptData = receiptData.copy(receivedFrom = it) },
                                 label = { Text("Received From / Customer Name", fontSize = 11.5.sp) },
-                                placeholder = { Text("Syncs to both Customer Copy & Main Receipt", fontSize = 11.5.sp) },
+                                placeholder = { Text("Syncs to both Office Copy & Main Receipt", fontSize = 11.5.sp) },
                                 singleLine = true,
                                 colors = fieldColors,
                                 shape = RoundedCornerShape(12.dp),
@@ -955,6 +958,11 @@ fun MoneyReceiptPrintView(
                                 },
                                 label = { Text("The Sum of Taka (In Words)", fontSize = 11.5.sp) },
                                 placeholder = { Text("Auto-filled when you enter Amount", fontSize = 11.5.sp) },
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontFamily = ReceiptHandwritingFontFamily,
+                                    fontStyle = FontStyle.Italic,
+                                    fontSize = 18.sp
+                                ),
                                 trailingIcon = {
                                     if (wordsManuallyEdited && receiptData.amountText.isNotBlank()) {
                                         TextButton(

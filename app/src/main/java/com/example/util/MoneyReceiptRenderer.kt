@@ -25,6 +25,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -111,7 +112,8 @@ object MoneyReceiptRenderer {
         val logoBitmap = loadOriginalLogoBitmap(context, customLogoPath, highResPx = 1024)
         val sigBmp = if (data?.includeSignatureAndSeal == true) decodeOptionalBitmap(signaturePath) else null
         val stampBmp = if (data?.includeSignatureAndSeal == true) decodeOptionalBitmap(officeStampPath) else null
-        drawMoneyReceipt(canvas, logoBitmap, data, sigBmp, stampBmp)
+        val handwritingTypeface = loadHandwritingTypeface(context)
+        drawMoneyReceipt(canvas, logoBitmap, data, sigBmp, stampBmp, handwritingTypeface)
         canvas.restore()
         return bitmap
     }
@@ -133,7 +135,8 @@ object MoneyReceiptRenderer {
         val logoBitmap = loadOriginalLogoBitmap(context, customLogoPath, highResPx = 1024)
         val sigBmp = if (data?.includeSignatureAndSeal == true) decodeOptionalBitmap(signaturePath) else null
         val stampBmp = if (data?.includeSignatureAndSeal == true) decodeOptionalBitmap(officeStampPath) else null
-        drawMoneyReceipt(page.canvas, logoBitmap, data, sigBmp, stampBmp)
+        val handwritingTypeface = loadHandwritingTypeface(context)
+        drawMoneyReceipt(page.canvas, logoBitmap, data, sigBmp, stampBmp, handwritingTypeface)
         pdfDocument.finishPage(page)
 
         val outDir = File(context.cacheDir, "money_receipts").apply { mkdirs() }
@@ -254,9 +257,14 @@ object MoneyReceiptRenderer {
         context.startActivity(Intent.createChooser(intent, "Share Euro Bangla Money Receipt"))
     }
 
+    private fun loadHandwritingTypeface(context: Context): Typeface? = runCatching {
+        ResourcesCompat.getFont(context, R.font.satisfy)
+    }.getOrNull()
+
     /**
-     * Loads the exact original user logo if uploaded in Company Settings (preserving original Red/Orange/Yellow/White),
-     * or falls back cleanly to the faithful Red/Orange/Yellow/White handshake vector drawable.
+     * Loads the exact logo configured in App Settings (preserving original colours and ensuring
+     * software ARGB_8888 rendering for PDF/Canvas compatibility), or falls back cleanly to the
+     * faithful Red/Orange/Yellow/White handshake vector drawable when no custom logo is set.
      */
     private fun loadOriginalLogoBitmap(
         context: Context,
@@ -264,9 +272,14 @@ object MoneyReceiptRenderer {
         highResPx: Int
     ): Bitmap? {
         if (customLogoPath.isNotBlank()) {
-            val file = File(customLogoPath)
+            val normalizedPath = if (customLogoPath.startsWith("file://")) {
+                Uri.parse(customLogoPath).path.orEmpty()
+            } else {
+                customLogoPath
+            }
+            val file = File(normalizedPath)
             if (file.exists()) {
-                val decoded = runCatching { BitmapFactory.decodeFile(customLogoPath) }.getOrNull()
+                val decoded = decodeFileToSoftwareBitmap(file, highResPx)
                 if (decoded != null && decoded.width > 1 && decoded.height > 1) {
                     return decoded
                 }
@@ -280,11 +293,26 @@ object MoneyReceiptRenderer {
         return bmp
     }
 
+    private fun decodeFileToSoftwareBitmap(file: File, maxEdgePx: Int): Bitmap? = runCatching {
+        val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, optsBounds)
+        var sample = 1
+        val rawMax = maxOf(optsBounds.outWidth, optsBounds.outHeight)
+        while (rawMax > maxEdgePx * sample * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+    }.getOrNull()
+
     private fun decodeOptionalBitmap(path: String): Bitmap? {
         if (path.isBlank()) return null
         val file = File(path)
         if (!file.exists()) return null
-        return runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+        return decodeFileToSoftwareBitmap(file, maxEdgePx = 1024)
     }
 
     fun drawMoneyReceipt(
@@ -292,19 +320,20 @@ object MoneyReceiptRenderer {
         logoBitmap: Bitmap?,
         data: MoneyReceiptData? = null,
         signatureBitmap: Bitmap? = null,
-        officeStampBitmap: Bitmap? = null
+        officeStampBitmap: Bitmap? = null,
+        handwritingTypeface: Typeface? = null
     ) {
         // Pure crisp white sheet background
         canvas.drawColor(Color.WHITE)
 
         val w = LOGICAL_WIDTH
         val h = LOGICAL_HEIGHT
-        val dividerX = w * 0.214f // ~21.4% Customer Copy | ~78.6% Main Money Receipt
+        val dividerX = w * 0.258f // Widened ~25.8% Customer Copy | ~74.2% Main Money Receipt
 
         // 1. Top Curved Glossy Corporate Blue Waves (left & right corners)
         drawTopCurvedWaves(canvas, w, dividerX)
 
-        // 2. Left Section: Customer Copy (~21.4% width)
+        // 2. Left Section: Customer Copy (~25.8% width)
         drawCustomerCopyPanel(
             canvas = canvas,
             left = 0f,
@@ -313,7 +342,7 @@ object MoneyReceiptRenderer {
             data = data
         )
 
-        // 3. Right Section: Main Money Receipt (~78.6% width)
+        // 3. Right Section: Main Money Receipt (~74.2% width)
         drawMainReceiptPanel(
             canvas = canvas,
             left = dividerX,
@@ -321,7 +350,8 @@ object MoneyReceiptRenderer {
             logoBitmap = logoBitmap,
             data = data,
             signatureBitmap = signatureBitmap,
-            officeStampBitmap = officeStampBitmap
+            officeStampBitmap = officeStampBitmap,
+            handwritingTypeface = handwritingTypeface
         )
 
         // 4. Sweeping Bottom Glossy Corporate Blue Gradient Wave Footer (full width)
@@ -465,9 +495,9 @@ object MoneyReceiptRenderer {
         val innerRight = right - pad
         val centerX = (innerLeft + innerRight) / 2f
 
-        // 1. Original Euro Bangla Handshake Logo
+        // 1. Settings Company Logo (or default Euro Bangla Handshake Logo)
         if (logoBitmap != null) {
-            val logoRect = RectF(centerX - 42f, 15f, centerX + 42f, 81f)
+            val logoRect = RectF(centerX - 42f, 11f, centerX + 42f, 67f)
             drawBitmapFitCenter(
                 canvas,
                 logoBitmap,
@@ -482,14 +512,14 @@ object MoneyReceiptRenderer {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             shader = LinearGradient(
-                0f, 85f, 0f, 103f,
+                0f, 70f, 0f, 88f,
                 intArrayOf(BRAND_RED_TOP, BRAND_RED_BOTTOM),
                 null,
                 Shader.TileMode.CLAMP
             )
             setShadowLayer(0.6f, 0.5f, 0.7f, BRAND_RED_SHADOW)
         }
-        canvas.drawText(COMPANY_MAIN_TITLE, centerX, 101f, brandRedPaint)
+        canvas.drawText(COMPANY_MAIN_TITLE, centerX, 84f, brandRedPaint)
 
         val subTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL_NAVY
@@ -498,14 +528,14 @@ object MoneyReceiptRenderer {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             letterSpacing = 0.02f
         }
-        canvas.drawText(COMPANY_SUBTITLE, centerX, 113.5f, subTitlePaint)
+        canvas.drawText(COMPANY_SUBTITLE, centerX, 96f, subTitlePaint)
 
-        // 3. Dark Blue Pill Banner: "Customer Copy"
-        val pillRect = RectF(innerLeft + 11f, 121f, innerRight - 11f, 141.5f)
+        // 3. Dark Blue Pill Banner: "Office Copy"
+        val pillRect = RectF(innerLeft + 16f, 102f, innerRight - 16f, 121f)
         canvas.drawRoundRect(
             pillRect,
-            10.25f,
-            10.25f,
+            9.5f,
+            9.5f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
@@ -516,30 +546,32 @@ object MoneyReceiptRenderer {
             }
         )
         canvas.drawText(
-            "Customer Copy",
+            "Office Copy",
             centerX,
-            pillRect.centerY() + 4.0f,
+            pillRect.centerY() + 3.8f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 11.2f
+                textSize = 11.0f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
         )
 
-        // 4. Four Stacked Rounded Blue-Outlined Fields (100% empty when data is null/blank)
-        var y = 148f
-        y = drawStackedBlankField(canvas, "Customer Name :", innerLeft, y, innerRight, 20.5f, data?.receivedFrom.orEmpty())
-        y = drawStackedBlankField(canvas, "Address :", innerLeft, y + 6f, innerRight, 26f, data?.address.orEmpty(), maxLines = 2)
-        y = drawStackedBlankField(canvas, "Receipt No. :", innerLeft, y + 6f, innerRight, 19.5f, data?.receiptNo.orEmpty())
-        y = drawStackedBlankField(canvas, "Date :", innerLeft, y + 6f, innerRight, 19.5f, data?.date.orEmpty())
+        // 4. Stacked Rounded Blue-Outlined Fields (including Purpose & Reference)
+        var y = 125f
+        y = drawStackedBlankField(canvas, "Customer Name :", innerLeft, y, innerRight, 16.0f, data?.receivedFrom.orEmpty())
+        y = drawStackedBlankField(canvas, "Address :", innerLeft, y + 4.0f, innerRight, 20.5f, data?.address.orEmpty(), maxLines = 2)
+        y = drawStackedBlankField(canvas, "Receipt No. :", innerLeft, y + 4.0f, innerRight, 15.5f, data?.receiptNo.orEmpty())
+        y = drawStackedBlankField(canvas, "Date :", innerLeft, y + 4.0f, innerRight, 15.5f, data?.date.orEmpty())
+        y = drawStackedBlankField(canvas, "Purpose / Particulars :", innerLeft, y + 4.0f, innerRight, 16.5f, data?.purpose.orEmpty())
+        y = drawStackedBlankField(canvas, "Reference / Invoice No. :", innerLeft, y + 4.0f, innerRight, 15.5f, data?.referenceNo.orEmpty())
 
         // 5. Split Received Amount Box (Top solid blue "Received Amount :" + bottom light blue with "৳")
-        val amtBoxTop = y + 7f
-        val amtBoxH = 40f
-        val amtHeaderH = 15.5f
+        val amtBoxTop = y + 5.5f
+        val amtBoxH = 35.5f
+        val amtHeaderH = 14.0f
         val amtRect = RectF(innerLeft, amtBoxTop, innerRight, amtBoxTop + amtBoxH)
-        val amtRadius = 6f
+        val amtRadius = 5.5f
 
         val amtClip = Path().apply {
             addRoundRect(amtRect, amtRadius, amtRadius, Path.Direction.CW)
@@ -565,10 +597,10 @@ object MoneyReceiptRenderer {
         canvas.drawText(
             "Received Amount :",
             centerX,
-            amtRect.top + amtHeaderH / 2f + 3.2f,
+            amtRect.top + amtHeaderH / 2f + 3.0f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 8.9f
+                textSize = 8.7f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
@@ -592,10 +624,10 @@ object MoneyReceiptRenderer {
         canvas.drawText(
             "৳",
             amtRect.left + 8f,
-            amtRect.top + amtHeaderH + (amtBoxH - amtHeaderH) / 2f + 5.8f,
+            amtRect.top + amtHeaderH + (amtBoxH - amtHeaderH) / 2f + 5.2f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = LABEL_NAVY
-                textSize = 16.5f
+                textSize = 15.0f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
         )
@@ -606,10 +638,10 @@ object MoneyReceiptRenderer {
             drawFittedSingleLineText(
                 canvas = canvas,
                 text = displayAmt,
-                left = amtRect.left + 25f,
+                left = amtRect.left + 24f,
                 right = amtRect.right - 6f,
                 centerY = amtRect.top + amtHeaderH + (amtBoxH - amtHeaderH) / 2f,
-                preferredSize = 12.2f,
+                preferredSize = 11.8f,
                 minSize = 8.0f,
                 bold = true
             )
@@ -629,7 +661,7 @@ object MoneyReceiptRenderer {
         )
 
         // 6. Signature Line: Received By
-        val sigLineY = 365f
+        val sigLineY = 385.5f
         val receivedByName = data?.receivedBy?.trim().orEmpty()
         if (receivedByName.isNotBlank()) {
             drawFittedSingleLineText(
@@ -646,9 +678,9 @@ object MoneyReceiptRenderer {
             )
         }
         canvas.drawLine(
-            innerLeft + 5f,
+            innerLeft + 8f,
             sigLineY,
-            innerRight - 5f,
+            innerRight - 8f,
             sigLineY,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = LABEL_NAVY
@@ -658,10 +690,10 @@ object MoneyReceiptRenderer {
         canvas.drawText(
             "Received By",
             centerX,
-            sigLineY + 13f,
+            sigLineY + 12.5f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = LABEL_NAVY
-                textSize = 10.0f
+                textSize = 9.8f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
@@ -675,7 +707,8 @@ object MoneyReceiptRenderer {
         logoBitmap: Bitmap?,
         data: MoneyReceiptData?,
         signatureBitmap: Bitmap?,
-        officeStampBitmap: Bitmap?
+        officeStampBitmap: Bitmap?,
+        handwritingTypeface: Typeface?
     ) {
         val innerLeft = left + 14f
         val innerRight = right - 12f
@@ -683,8 +716,8 @@ object MoneyReceiptRenderer {
 
         // 1. Large Soft Transparent Original Logo Watermark Behind Main Fields
         if (logoBitmap != null) {
-            val wmW = 246f
-            val wmH = 210f
+            val wmW = 240f
+            val wmH = 205f
             val wmCenterY = 236f
             val wmRect = RectF(
                 contentCenterX - wmW / 2f,
@@ -704,7 +737,7 @@ object MoneyReceiptRenderer {
 
         // 2. Main Header: Logo + Vertical Blue Bar + EURO BANGLA + CONSUMER AND PACKAGING
         if (logoBitmap != null) {
-            val headerLogoRect = RectF(innerLeft + 4f, 14f, innerLeft + 98f, 94f)
+            val headerLogoRect = RectF(innerLeft + 2f, 14f, innerLeft + 92f, 92f)
             drawBitmapFitCenter(
                 canvas,
                 logoBitmap,
@@ -714,7 +747,7 @@ object MoneyReceiptRenderer {
         }
 
         // Vertical Sky-to-Royal Blue Divider Bar next to Logo
-        val barX = innerLeft + 109f
+        val barX = innerLeft + 101f
         canvas.drawRect(
             barX,
             17f,
@@ -731,9 +764,9 @@ object MoneyReceiptRenderer {
         )
 
         // Large Bold Red "EURO BANGLA" & Dark Navy "CONSUMER AND PACKAGING"
-        val titleStartX = barX + 12f
+        val titleStartX = barX + 11f
         val euroBanglaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 37.5f
+            textSize = 35.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             letterSpacing = 0.02f
             shader = LinearGradient(
@@ -748,17 +781,17 @@ object MoneyReceiptRenderer {
 
         val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL_NAVY
-            textSize = 16.5f
+            textSize = 15.6f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             letterSpacing = 0.015f
         }
-        canvas.drawText(COMPANY_SUBTITLE, titleStartX + 1f, 76f, subtitlePaint)
+        canvas.drawText(COMPANY_SUBTITLE, titleStartX + 1f, 75f, subtitlePaint)
 
         // 3. Upper-Right 2-Line Tagline + Stylish Red Curved Swoosh Underline
-        val taglineCenterX = innerRight - 78f
+        val taglineCenterX = innerRight - 74f
         val taglinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL_NAVY
-            textSize = 11.4f
+            textSize = 11.0f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
         }
@@ -766,8 +799,8 @@ object MoneyReceiptRenderer {
         canvas.drawText(TAGLINE_LINE_2, taglineCenterX, 51.5f, taglinePaint)
 
         // Tapered red curved swoosh underline below tagline
-        val swooshStart = taglineCenterX - 62f
-        val swooshEnd = taglineCenterX + 64f
+        val swooshStart = taglineCenterX - 60f
+        val swooshEnd = taglineCenterX + 62f
         val redSwoosh = Path().apply {
             moveTo(swooshStart, 69f)
             quadTo(taglineCenterX - 4f, 55f, swooshEnd, 59.5f)
@@ -810,7 +843,7 @@ object MoneyReceiptRenderer {
             }
         )
 
-        val bannerHalfW = 198f
+        val bannerHalfW = 190f
         val bannerTop = 83f
         val bannerBottom = 115f
         val bannerMidY = (bannerTop + bannerBottom) / 2f
@@ -872,7 +905,7 @@ object MoneyReceiptRenderer {
             canvas = canvas,
             label = "Receipt No. :",
             startX = innerLeft,
-            boxEndX = innerLeft + 242f,
+            boxEndX = innerLeft + 236f,
             top = r1Top,
             bottom = r1Bottom,
             value = data?.receiptNo.orEmpty()
@@ -880,7 +913,7 @@ object MoneyReceiptRenderer {
         drawInlineLabeledBlankField(
             canvas = canvas,
             label = "Date :",
-            startX = innerRight - 188f,
+            startX = innerRight - 182f,
             boxEndX = innerRight,
             top = r1Top,
             bottom = r1Bottom,
@@ -909,7 +942,7 @@ object MoneyReceiptRenderer {
             value = data?.address.orEmpty()
         )
 
-        // Row 4: The Sum of Taka (In Words) :
+        // Row 4: The Sum of Taka (In Words) : — rendered in italic cursive handwriting ("tana hater lekha")
         drawInlineLabeledBlankField(
             canvas = canvas,
             label = "The Sum of Taka (In Words) :",
@@ -917,15 +950,19 @@ object MoneyReceiptRenderer {
             boxEndX = innerRight,
             top = 207f,
             bottom = 227.5f,
-            value = data?.amountInWords.orEmpty()
+            value = data?.amountInWords.orEmpty(),
+            customTypeface = handwritingTypeface,
+            italic = true,
+            preferredValueSize = 13.5f,
+            minValueSize = 8.2f
         )
 
         // Row 5: Split "Amount Received (BDT)" + "৳" Box (Left) | "Payment Method :" + 6 Checkboxes (Right)
         val amtLeft = innerLeft
-        val amtRight = innerLeft + 320f
+        val amtRight = innerLeft + 302f
         val amtTop = 235f
         val amtBottom = 283f
-        val splitX = amtLeft + 125f
+        val splitX = amtLeft + 120f
         val amtRadius = 9f
         val amtBoxRect = RectF(amtLeft, amtTop, amtRight, amtBottom)
         val amtClipPath = Path().apply {
@@ -951,7 +988,7 @@ object MoneyReceiptRenderer {
         )
         val amtLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 11.2f
+            textSize = 11.0f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
@@ -976,11 +1013,11 @@ object MoneyReceiptRenderer {
         )
         canvas.drawText(
             "৳",
-            splitX + 14f,
+            splitX + 12f,
             (amtTop + amtBottom) / 2f + 9.5f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = LABEL_NAVY
-                textSize = 27f
+                textSize = 26f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
         )
@@ -990,10 +1027,10 @@ object MoneyReceiptRenderer {
             drawFittedSingleLineText(
                 canvas = canvas,
                 text = formattedAmt,
-                left = splitX + 38f,
+                left = splitX + 36f,
                 right = amtRight - 10f,
                 centerY = (amtTop + amtBottom) / 2f,
-                preferredSize = 18.5f,
+                preferredSize = 18.0f,
                 minSize = 10.5f,
                 bold = true
             )
@@ -1014,7 +1051,7 @@ object MoneyReceiptRenderer {
         // Right Side: Payment Method + 2x3 Checkboxes
         drawPaymentMethodGrid(
             canvas = canvas,
-            startX = amtRight + 16f,
+            startX = amtRight + 14f,
             endX = innerRight,
             top = amtTop,
             bottom = amtBottom,
@@ -1057,7 +1094,7 @@ object MoneyReceiptRenderer {
         }
 
         val leftSigStart = innerLeft + 14f
-        val leftSigEnd = innerLeft + 194f
+        val leftSigEnd = innerLeft + 186f
         val leftReceivedBy = data?.receivedBy?.trim().orEmpty()
         if (leftReceivedBy.isNotBlank()) {
             drawFittedSingleLineText(
@@ -1076,7 +1113,7 @@ object MoneyReceiptRenderer {
         canvas.drawLine(leftSigStart, sigLineY, leftSigEnd, sigLineY, sigLinePaint)
         canvas.drawText("Received By", (leftSigStart + leftSigEnd) / 2f, sigLineY + 13.5f, sigTextPaint)
 
-        val rightSigStart = innerRight - 196f
+        val rightSigStart = innerRight - 188f
         val rightSigEnd = innerRight - 12f
         if (signatureBitmap != null) {
             val sigRect = RectF(rightSigStart + 18f, sigLineY - 30f, rightSigEnd - 48f, sigLineY - 2f)
@@ -1110,28 +1147,28 @@ object MoneyReceiptRenderer {
     ): Float {
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL_NAVY
-            textSize = 9.0f
+            textSize = 8.4f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        val labelBaseline = top + 9.0f
+        val labelBaseline = top + 8.0f
         canvas.drawText(label, left + 1f, labelBaseline, labelPaint)
 
-        val boxTop = labelBaseline + 3.5f
+        val boxTop = labelBaseline + 2.8f
         val boxBottom = boxTop + boxHeight
         val boxRect = RectF(left, boxTop, right, boxBottom)
 
         canvas.drawRoundRect(
             boxRect,
-            5.0f,
-            5.0f,
+            4.8f,
+            4.8f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
             }
         )
         canvas.drawRoundRect(
             boxRect,
-            5.0f,
-            5.0f,
+            4.8f,
+            4.8f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.0f
@@ -1144,11 +1181,11 @@ object MoneyReceiptRenderer {
                     canvas = canvas,
                     text = value,
                     left = boxRect.left + 6f,
-                    top = boxRect.top + 2f,
+                    top = boxRect.top + 1.5f,
                     right = boxRect.right - 6f,
-                    bottom = boxRect.bottom - 2f,
-                    preferredSize = 8.4f,
-                    minSize = 6.6f
+                    bottom = boxRect.bottom - 1.5f,
+                    preferredSize = 8.1f,
+                    minSize = 6.2f
                 )
             } else {
                 drawFittedSingleLineText(
@@ -1157,8 +1194,8 @@ object MoneyReceiptRenderer {
                     left = boxRect.left + 6f,
                     right = boxRect.right - 6f,
                     centerY = boxRect.centerY(),
-                    preferredSize = 8.8f,
-                    minSize = 6.8f
+                    preferredSize = 8.4f,
+                    minSize = 6.4f
                 )
             }
         }
@@ -1175,7 +1212,11 @@ object MoneyReceiptRenderer {
         boxEndX: Float,
         top: Float,
         bottom: Float,
-        value: String = ""
+        value: String = "",
+        customTypeface: Typeface? = null,
+        italic: Boolean = false,
+        preferredValueSize: Float = 10.6f,
+        minValueSize: Float = 7.4f
     ) {
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL_NAVY
@@ -1215,8 +1256,10 @@ object MoneyReceiptRenderer {
                 left = boxRect.left + 8f,
                 right = boxRect.right - 8f,
                 centerY = boxRect.centerY(),
-                preferredSize = 10.6f,
-                minSize = 7.4f
+                preferredSize = preferredValueSize,
+                minSize = minValueSize,
+                italic = italic,
+                customTypeface = customTypeface
             )
         }
     }
@@ -1316,7 +1359,8 @@ object MoneyReceiptRenderer {
         minSize: Float,
         bold: Boolean = false,
         italic: Boolean = false,
-        centered: Boolean = false
+        centered: Boolean = false,
+        customTypeface: Typeface? = null
     ) {
         val clean = text.trim()
         if (clean.isBlank()) return
@@ -1329,7 +1373,13 @@ object MoneyReceiptRenderer {
         }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = NAVY_DEEP
-            typeface = Typeface.create(Typeface.SANS_SERIF, style)
+            if (customTypeface != null) {
+                typeface = customTypeface
+                if (italic) textSkewX = -0.10f
+                if (bold) isFakeBoldText = true
+            } else {
+                typeface = Typeface.create(Typeface.SANS_SERIF, style)
+            }
             textAlign = if (centered) Paint.Align.CENTER else Paint.Align.LEFT
         }
         var sz = preferredSize

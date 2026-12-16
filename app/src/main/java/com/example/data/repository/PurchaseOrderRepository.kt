@@ -1,7 +1,11 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import com.example.data.local.AppDatabase
 import com.example.data.local.CompanyProfileEntity
 import com.example.data.local.CustomProductEntity
@@ -81,14 +85,57 @@ class PurchaseOrderRepository(private val context: Context) {
                     file.delete()
                 }
             }
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            val decodedBitmap = decodeScaledSoftwareBitmap(uri, maxEdgePx = 1024)
+            if (decodedBitmap != null) {
                 FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+                    decodedBitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                }
+                decodedBitmap.recycle()
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
                 }
             }
-            destFile.absolutePath
+            destFile.takeIf { it.exists() && it.length() > 0L }?.absolutePath
         }.getOrNull()
     }
+
+    private fun decodeScaledSoftwareBitmap(uri: Uri, maxEdgePx: Int): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                if (w > maxEdgePx || h > maxEdgePx) {
+                    val scale = maxEdgePx.toFloat() / maxOf(w, h).toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        } else {
+            val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: return@runCatching null
+            val maxDim = maxOf(raw.width, raw.height)
+            if (maxDim > maxEdgePx) {
+                val scale = maxEdgePx.toFloat() / maxDim.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    raw,
+                    (raw.width * scale).toInt().coerceAtLeast(1),
+                    (raw.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== raw) raw.recycle()
+                scaled
+            } else {
+                raw
+            }
+        }
+    }.getOrNull()
 
     suspend fun removeSavedLogo(currentPath: String) = removeSavedAsset(currentPath)
 

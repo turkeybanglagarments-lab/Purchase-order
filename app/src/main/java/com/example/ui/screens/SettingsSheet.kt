@@ -353,7 +353,7 @@ fun SettingsSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Used in Official Pad header & watermark",
+                                    text = "Used in Official Pad, Money Receipt & watermark",
                                     color = palette.subtleText,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,

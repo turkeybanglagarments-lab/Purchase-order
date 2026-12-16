@@ -27,6 +27,10 @@ val BengaliFontFamily = FontFamily(
     Font(R.font.noto_sans_bengali, FontWeight.Bold)
 )
 
+val ReceiptHandwritingFontFamily = FontFamily(
+    Font(R.font.satisfy, FontWeight.Normal)
+)
+
 val Typography = Typography(
     displaySmall = TextStyle(
         fontFamily = OrbitronFontFamily,
